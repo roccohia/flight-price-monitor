@@ -175,14 +175,18 @@ def price_band(total: float) -> str:
     return "记录即可"
 
 
-def _leg_line(label: str, offer: Offer) -> str:
+def _leg_line(label: str, offer: Offer, *, compact: bool = False) -> str:
     route = f"{offer.origin}→{offer.dest}"
-    when = offer.depart_date.isoformat()
+    when = offer.depart_date.strftime("%m/%d") if compact else offer.depart_date.isoformat()
     timing = ""
     if offer.outbound and offer.outbound.segments:
         first, last = offer.outbound.segments[0], offer.outbound.segments[-1]
         timing = f" {first.departure_local:%H:%M}–{last.arrival_local:%H:%M}"
+        if compact and last.arrival_local.date() > first.departure_local.date():
+            timing += f" (+{(last.arrival_local.date() - first.departure_local.date()).days}天)"
     stops = "直飞" if offer.stops == 0 else f"{offer.stops}次中转"
+    if compact:
+        return f"{label} {route}  {when}{timing}  {offer.carrier}  {stops}  S${offer.price:.0f}"
     return f"{label}：{route} · {when}{timing} · {offer.carrier} · {stops} · S${offer.price:.0f}"
 
 
@@ -215,10 +219,36 @@ def format_combination(combo: TripCombination, *, rank: int | None = None,
 def format_summary(combos: Iterable[TripCombination], *, limit: int = 5,
                    queried_at: datetime | None = None) -> str:
     selected = sorted(combos, key=lambda c: c.estimated_total)[:limit]
-    header = "📊 曼谷机票性价比 Top 5"
-    return header + ("\n\n" + "\n\n".join(
-        format_combination(c, rank=i, queried_at=queried_at) for i, c in enumerate(selected, 1)
-    ) if selected else "\n当前没有有效的实时组合。")
+    from html import escape
+
+    header = f"📊 曼谷机票性价比 Top {limit}"
+    if not selected:
+        return header + "\n当前没有有效的报价组合。"
+    times = [c.queried_at for c in selected if c.queried_at]
+    stamp = queried_at or (min(times) if times else None)
+    local = stamp.astimezone(ZoneInfo("Asia/Singapore")) if stamp else None
+    when = f"{local:%Y-%m-%d %H:%M}（新加坡时间，以最早缓存报价为准）" if local else "未记录"
+    common_access = len({c.extra_transport_note for c in selected}) == 1
+    access = escape(selected[0].extra_transport_note) if common_access else "按组合列示"
+    lines = [
+        header, f"查询时间：{when}", "行李：数据源均未提供，购票时请复核",
+        f"额外交通：{access}（已计入总价）", "", "━━━━━━━━━━━━━━━━━━━━",
+    ]
+    for rank, combo in enumerate(selected, 1):
+        links = []
+        for label, offer in (("去程", combo.outbound), ("回程", combo.inbound)):
+            url = _flights_link(offer.origin or "", offer.dest or "", offer.depart_date, currency=offer.currency)
+            links.append(f'<a href="{escape(url, quote=True)}">{label}</a>')
+        lines.extend([
+            "", f"✈️ #{rank} · {price_band(combo.estimated_total)} · {combo.nights}晚",
+            f"💰 总价 S${combo.estimated_total:.0f}（机票 S${combo.airfare:.0f}）",
+            escape(_leg_line("去程", combo.outbound, compact=True)),
+            escape(_leg_line("回程", combo.inbound, compact=True)),
+        ])
+        if not common_access:
+            lines.append(f"额外交通：{escape(combo.extra_transport_note)}")
+        lines.append("🔗 " + " · ".join(links))
+    return "\n".join(lines)
 
 
 def confirm_combination(source, combo: TripCombination, config: TripConfig) -> TripCombination | None:
@@ -496,7 +526,7 @@ def poll_commands(config, store, source, client):
                 combos = run_scan(config, store, source)
                 reply = format_summary(combos, limit=3)
             if reply:
-                client.send_message(esc(reply))
+                client.send_message(reply if command in {"/top", "/search"} else esc(reply))
         put("telegram_offset", update["update_id"] + 1)
     return config, get("paused") == "1", searched
 

@@ -133,7 +133,10 @@ def test_summary_limits_to_five():
     inbound = offer("BKK", "SIN", date(2026, 12, 22), 100, "Back")
     combos = [combine_quotes([offer("SIN", "BKK", date(2026, 12, 18), 80 + i, f"A{i}", hour=19)], [inbound], config())[0]
               for i in range(7)]
-    assert format_summary(combos).count("预计总价") == 5
+    summary = format_summary(combos)
+    assert summary.count("💰 总价") == 5
+    assert summary.count("行李：") == 1
+    assert summary.count('<a href="https://www.google.com/travel/flights?') == 10
 
 
 def test_low_price_confirmation_requires_two_fresh_leg_queries():
