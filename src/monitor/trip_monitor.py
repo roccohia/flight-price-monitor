@@ -527,6 +527,7 @@ def poll_commands(config, store, source, client):
                 reply = format_summary(combos, limit=3)
             if reply:
                 client.send_message(reply if command in {"/top", "/search"} else esc(reply))
+                print(f"[trip-monitor] Telegram accepted reply for {command}", flush=True)
         put("telegram_offset", update["update_id"] + 1)
     return config, get("paused") == "1", searched
 
