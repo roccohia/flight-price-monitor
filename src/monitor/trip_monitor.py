@@ -433,6 +433,9 @@ def run_scan(config: TripConfig, store: TripStore, source, *, dry_run: bool = Fa
 
 
 def main() -> None:
+    from dotenv import load_dotenv
+
+    load_dotenv()
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("scan", "summary", "acceptance"))
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
