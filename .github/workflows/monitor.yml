@@ -4,6 +4,7 @@ on:
   schedule:
     # Hourly, staggered away from the busy top of hour.
     - cron: "17 * * * *"
+    - cron: "3,13,23,33,43,53 * * * *"
     # 08:00 and 20:00 Asia/Singapore (UTC+8).
     - cron: "0 0,12 * * *"
   workflow_dispatch:
@@ -13,7 +14,7 @@ on:
         required: true
         default: scan
         type: choice
-        options: [scan, summary, acceptance]
+        options: [scan, summary, acceptance, poll]
 
 permissions:
   contents: write
@@ -63,6 +64,7 @@ jobs:
           mode=scan
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then mode="$MANUAL_MODE"; fi
           if [[ "$CRON_VALUE" == "0 0,12 * * *" ]]; then mode=summary; fi
+          if [[ "$CRON_VALUE" == "3,13,23,33,43,53 * * * *" ]]; then mode=poll; fi
           echo "value=$mode" >> "$GITHUB_OUTPUT"
 
       - name: Run monitor
@@ -80,6 +82,9 @@ jobs:
         if: ${{ success() }}
         shell: bash
         run: |
+          if git show origin/monitor-state:data/bangkok-trip.db 2>/dev/null | cmp -s - data/bangkok-trip.db; then
+            exit 0
+          fi
           cp data/bangkok-trip.db "$RUNNER_TEMP/bangkok-trip.db"
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com

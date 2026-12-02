@@ -537,7 +537,7 @@ def main() -> None:
 
     load_dotenv()
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("scan", "summary", "acceptance"))
+    parser.add_argument("mode", choices=("scan", "summary", "acceptance", "poll"))
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--db", default=os.environ.get("TRIP_MONITOR_DB", "data/bangkok-trip.db"))
     parser.add_argument("--dry-run", action="store_true")
@@ -553,6 +553,8 @@ def main() -> None:
         config, paused, searched = poll_commands(config, store, source, TelegramClient())
         if paused or (searched and args.mode == "scan"):
             return
+    if args.mode == "poll":
+        return
     if args.mode == "summary":
         _send(format_summary(store.top_ranked(5)), args.dry_run)
         return
