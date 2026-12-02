@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sys
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from fast_flights import FlightQuery, Passengers, create_query
 from fast_flights.exceptions import FlightsNotFound
@@ -109,7 +109,7 @@ def parse_html(html: str) -> list[Flights]:
         raise ValueError("resposta sem o bloco de dados (script.ds:1)")
     data = script.text().split("data:", 1)[1].rsplit(",", 1)[0]
     if data.endswith("errorHasStatus: true"):
-        raise FlightsNotFound("no flights found; received error")
+        raise SourceQueryError("Google Flights returned an error status")
     return parse_payload(json.loads(data))
 
 
@@ -185,6 +185,7 @@ class FastFlightsSource(PriceSource):
                     outbound=_build_leg(fl.flights),
                     origin=origin,
                     dest=dest,
+                    raw={"source": "fastflights", "fetched_at": datetime.now(timezone.utc).isoformat()},
                 )
             )
         return offers

@@ -27,6 +27,13 @@ class Source:
         )]
 
 
+class ExpensiveSource(Source):
+    def quote(self, origin, dest, depart, **kwargs):
+        result = super().quote(origin, dest, depart, **kwargs)
+        result[0].price = 160
+        return result
+
+
 def test_scan_queries_batch_builds_rank_and_dry_run_needs_no_telegram(tmp_path):
     store = TripStore(tmp_path / "state.db")
     result = run_scan(small_config(), store, Source(), dry_run=True)
@@ -39,3 +46,10 @@ def test_monitor_expires_after_january_fourth():
     cfg = replace(small_config(), return_by=date(2027, 1, 4))
     assert not is_expired(cfg, date(2027, 1, 4))
     assert is_expired(cfg, date(2027, 1, 5))
+
+
+def test_first_observation_is_a_new_low_even_above_250(tmp_path, capsys):
+    store = TripStore(tmp_path / "state.db")
+    run_scan(small_config(), store, ExpensiveSource(), dry_run=True)
+    assert "曼谷机票提醒" in capsys.readouterr().out
+    assert store.previous_low() == 320

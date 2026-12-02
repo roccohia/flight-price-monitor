@@ -56,6 +56,16 @@ class TripCombination:
         return (self.inbound.depart_date - self.outbound.depart_date).days
 
     @property
+    def queried_at(self) -> datetime | None:
+        values = []
+        for offer in (self.outbound, self.inbound):
+            raw = offer.raw.get("fetched_at") if offer.raw else None
+            if raw:
+                value = datetime.fromisoformat(raw)
+                values.append(value if value.tzinfo else value.replace(tzinfo=timezone.utc))
+        return min(values) if len(values) == 2 else None
+
+    @property
     def fingerprint(self) -> str:
         def schedule(offer: Offer) -> str:
             if not offer.outbound:
@@ -178,7 +188,8 @@ def _leg_line(label: str, offer: Offer) -> str:
 
 def format_combination(combo: TripCombination, *, rank: int | None = None,
                        queried_at: datetime | None = None) -> str:
-    queried_at = queried_at or datetime.now(timezone.utc)
+    cached_time = combo.queried_at
+    queried_at = queried_at or cached_time or datetime.now(timezone.utc)
     if queried_at.tzinfo is None:
         queried_at = queried_at.replace(tzinfo=timezone.utc)
     local = queried_at.astimezone(ZoneInfo("Asia/Singapore"))
@@ -195,7 +206,7 @@ def format_combination(combo: TripCombination, *, rank: int | None = None,
         _leg_line("去程", combo.outbound),
         _leg_line("回程", combo.inbound),
         "🧳 行李：数据源未提供，请在购票页复核",
-        f"🕒 查询时间：{local:%Y-%m-%d %H:%M}（新加坡时间，实时查询结果）",
+        f"🕒 查询时间：{local:%Y-%m-%d %H:%M}（新加坡时间，Google Flights缓存报价）",
         f"🔗 去程 {out_link}",
         f"🔗 回程 {in_link}",
     ))
@@ -400,7 +411,7 @@ def run_scan(config: TripConfig, store: TripStore, source, *, dry_run: bool = Fa
     if combos:
         previous = store.previous_low()
         best = combos[0]
-        is_new_low = previous is not None and best.estimated_total < previous
+        is_new_low = previous is None or best.estimated_total < previous
         significant = previous is not None and best.estimated_total <= previous * (1 - config.significant_drop_pct / 100)
         kinds = []
         if best.estimated_total <= config.confirm_below:

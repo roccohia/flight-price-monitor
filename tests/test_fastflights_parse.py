@@ -54,7 +54,7 @@ def test_empty_blocks():
 
 def test_parse_html_error_status():
     html = '<script class="ds:1">AF_initDataCallback({data: errorHasStatus: true, x});</script>'
-    with pytest.raises(FlightsNotFound):
+    with pytest.raises(SourceQueryError):
         parse_html(html)
 
 

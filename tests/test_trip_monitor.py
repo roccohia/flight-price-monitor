@@ -119,6 +119,16 @@ def test_chinese_message_labels_estimates_baggage_time_and_links():
     assert "JHB→DMK" in text and "DMK→SIN" in text
 
 
+def test_cached_message_uses_oldest_leg_fetch_time_not_send_time():
+    out = offer("SIN", "BKK", date(2026, 12, 18), 100, "A", hour=19,
+                fetched_at=datetime(2026, 12, 2, 1, 0, tzinfo=timezone.utc))
+    back = offer("BKK", "SIN", date(2026, 12, 22), 100, "B", hour=10,
+                 fetched_at=datetime(2026, 12, 2, 2, 0, tzinfo=timezone.utc))
+    text = format_combination(combine_quotes([out], [back], config())[0])
+    assert "查询时间：2026-12-02 09:00" in text
+    assert "缓存报价" in text
+
+
 def test_summary_limits_to_five():
     inbound = offer("BKK", "SIN", date(2026, 12, 22), 100, "Back")
     combos = [combine_quotes([offer("SIN", "BKK", date(2026, 12, 18), 80 + i, f"A{i}", hour=19)], [inbound], config())[0]
