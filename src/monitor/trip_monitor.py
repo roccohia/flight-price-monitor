@@ -271,6 +271,9 @@ class TripStore:
           fingerprint TEXT PRIMARY KEY, total REAL NOT NULL, payload TEXT NOT NULL, queried_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS trip_kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS trip_scan_history (
+          id INTEGER PRIMARY KEY, scanned_at TEXT NOT NULL, total REAL NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS trip_notifications (
           fingerprint TEXT NOT NULL, kind TEXT NOT NULL, price REAL NOT NULL, sent_at TEXT NOT NULL,
           PRIMARY KEY(fingerprint, kind)
@@ -408,6 +411,12 @@ def run_scan(config: TripConfig, store: TripStore, source, *, dry_run: bool = Fa
     inbound = [o for o in quotes if o.origin in config.destinations and o.dest in config.return_airports]
     combos = combine_quotes(outbound, inbound, config)[:10]
     store.save_ranked(combos, limit=10)
+    scanned_at = datetime.now(ZoneInfo("Asia/Singapore")).isoformat(timespec="minutes")
+    with store.conn:
+        store.conn.execute("INSERT OR REPLACE INTO trip_kv VALUES ('last_scan', ?)", (scanned_at,))
+        if combos:
+            store.conn.execute("INSERT INTO trip_scan_history(scanned_at,total) VALUES (?,?)",
+                               (scanned_at, combos[0].estimated_total))
     if combos:
         previous = store.previous_low()
         best = combos[0]
@@ -432,6 +441,66 @@ def run_scan(config: TripConfig, store: TripStore, source, *, dry_run: bool = Fa
     return combos
 
 
+BOT_COMMANDS = {
+    "start": "启动及使用说明", "search": "查询最低价机票", "top": "查看最便宜的组合",
+    "status": "查看运行状态", "history": "查看价格历史", "settings": "查看或修改提醒阈值",
+    "pause": "暂停定时监控", "resume": "恢复定时监控",
+}
+
+
+def poll_commands(config, store, source, client):
+    from dataclasses import replace
+    from .notifier import esc
+
+    def get(key):
+        row = store.conn.execute("SELECT v FROM trip_kv WHERE k=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def put(key, value):
+        with store.conn:
+            store.conn.execute("INSERT OR REPLACE INTO trip_kv VALUES (?,?)", (key, str(value)))
+
+    config = replace(config, confirm_below=float(get("alert_threshold") or config.confirm_below))
+    updates = client.get_updates(offset=int(get("telegram_offset") or 0))
+    searched = False
+    for update in updates:
+        msg = update.get("message", {})
+        chat = msg.get("chat", {})
+        sender = msg.get("from", {})
+        if chat.get("type") == "private" and str(chat.get("id")) == client.chat_id and sender.get("id") == chat.get("id"):
+            parts = msg.get("text", "").split(maxsplit=1)
+            command = parts[0].split("@", 1)[0] if parts else ""
+            reply = None
+            if command == "/start":
+                reply = "Flight Hunter\n" + "\n".join(f"/{k} · {v}" for k, v in BOT_COMMANDS.items())
+            elif command == "/top":
+                reply = format_summary(store.top_ranked(3), limit=3)
+            elif command == "/status":
+                reply = ("监控已暂停" if get("paused") == "1" else "监控已启用") + "\n上次扫描：" + (get("last_scan") or "尚无记录")
+            elif command == "/history":
+                rows = store.conn.execute("SELECT scanned_at,total FROM trip_scan_history ORDER BY id DESC LIMIT 10")
+                reply = "最近扫描最低价\n" + ("\n".join(f"{when} · S${price:.0f}" for when, price in rows) or "暂无记录")
+            elif command in {"/pause", "/resume"}:
+                put("paused", int(command == "/pause"))
+                reply = "已暂停定时监控。" if command == "/pause" else "已恢复定时监控。"
+            elif command == "/settings":
+                if len(parts) == 2:
+                    value = parts[1].strip()
+                    if value.isascii() and value.isdigit() and len(value) <= 3 and 1 <= int(value) <= 350:
+                        put("alert_threshold", int(value))
+                        config = replace(config, confirm_below=int(value))
+                reply = f"提醒阈值 S${config.confirm_below:g}。用 /settings 250 修改。"
+            elif command == "/search":
+                searched = True
+                client.send_message("开始刷新一批航线，随后返回当前最低组合。")
+                combos = run_scan(config, store, source)
+                reply = format_summary(combos, limit=3)
+            if reply:
+                client.send_message(esc(reply))
+        put("telegram_offset", update["update_id"] + 1)
+    return config, get("paused") == "1", searched
+
+
 def main() -> None:
     from dotenv import load_dotenv
 
@@ -447,11 +516,15 @@ def main() -> None:
     if is_expired(config):
         print("[trip-monitor] monitoring window expired; stopped")
         return
+    from .sources.fastflights import FastFlightsSource
+    source = FastFlightsSource(language="en-US")
+    if not args.dry_run:
+        config, paused, searched = poll_commands(config, store, source, TelegramClient())
+        if paused or (searched and args.mode == "scan"):
+            return
     if args.mode == "summary":
         _send(format_summary(store.top_ranked(5)), args.dry_run)
         return
-    from .sources.fastflights import FastFlightsSource
-    source = FastFlightsSource(language="en-US")
     combos = run_scan(config, store, source, dry_run=args.dry_run, acceptance=args.mode == "acceptance")
     if args.mode == "acceptance":
         print(format_summary(combos, limit=10))

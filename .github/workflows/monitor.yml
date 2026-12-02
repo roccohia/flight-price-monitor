@@ -77,7 +77,7 @@ jobs:
           python -m monitor.trip_monitor "$MONITOR_MODE" "${args[@]}"
 
       - name: Persist durable state
-        if: ${{ success() && steps.mode.outputs.value != 'summary' }}
+        if: ${{ success() }}
         shell: bash
         run: |
           cp data/bangkok-trip.db "$RUNNER_TEMP/bangkok-trip.db"
