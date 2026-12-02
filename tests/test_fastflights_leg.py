@@ -12,6 +12,7 @@ def _seg(from_code, to_code, dep, arr, duration):
         departure=SimpleNamespace(date=dep[0], time=dep[1]),
         arrival=SimpleNamespace(date=arr[0], time=arr[1]),
         duration=duration,
+        plane_type="A320neo",
     )
 
 
@@ -24,6 +25,9 @@ def test_build_leg_direct():
     assert leg.layover_minutes == []
     assert leg.total_minutes == 915
     assert leg.stops == 0
+    assert leg.segments[0].departure_local.isoformat() == "2027-04-10T15:30:00"
+    assert leg.segments[0].arrival_local.isoformat() == "2027-04-11T06:45:00"
+    assert leg.segments[0].aircraft == "A320neo"
 
 
 def test_build_leg_with_connection_computes_layover_and_total():

@@ -6,6 +6,10 @@ from datetime import date
 from ..models import Offer, RouteQuery
 
 
+class SourceQueryError(RuntimeError):
+    """The source could not answer; distinct from a valid empty result."""
+
+
 class PriceSource(ABC):
     """Interface de uma fonte de preços. Troque a fonte implementando `search`
     (e `quote`, se ela for usada na estratégia de hub)."""

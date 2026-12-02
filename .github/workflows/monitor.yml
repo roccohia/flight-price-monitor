@@ -1,0 +1,95 @@
+name: Bangkok fare monitor
+
+on:
+  schedule:
+    # Hourly, staggered away from the busy top of hour.
+    - cron: "17 * * * *"
+    # 08:00 and 20:00 Asia/Singapore (UTC+8).
+    - cron: "0 0,12 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Run mode
+        required: true
+        default: scan
+        type: choice
+        options: [scan, summary, acceptance]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bangkok-fare-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      TRIP_MONITOR_DB: data/bangkok-trip.db
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Restore durable state
+        shell: bash
+        run: |
+          mkdir -p data
+          git fetch origin monitor-state:refs/remotes/origin/monitor-state || true
+          git show origin/monitor-state:data/bangkok-trip.db > data/bangkok-trip.db 2>/dev/null || true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Select mode
+        id: mode
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_MODE: ${{ inputs.mode }}
+          CRON_VALUE: ${{ github.event.schedule }}
+        run: |
+          mode=scan
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then mode="$MANUAL_MODE"; fi
+          if [[ "$CRON_VALUE" == "0 0,12 * * *" ]]; then mode=summary; fi
+          echo "value=$mode" >> "$GITHUB_OUTPUT"
+
+      - name: Run monitor
+        run: python -m monitor.trip_monitor "${{ steps.mode.outputs.value }}"
+
+      - name: Persist durable state
+        if: ${{ success() && steps.mode.outputs.value != 'summary' }}
+        shell: bash
+        run: |
+          cp data/bangkok-trip.db "$RUNNER_TEMP/bangkok-trip.db"
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git checkout --orphan monitor-state-next
+          git rm -rf .
+          mkdir -p data
+          cp "$RUNNER_TEMP/bangkok-trip.db" data/bangkok-trip.db
+          git add -f data/bangkok-trip.db
+          git commit -m "chore: update Bangkok monitor state"
+          git push origin HEAD:monitor-state --force
+
+      - name: Telegram failure alert
+        if: ${{ failure() }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_CHAT_ID" ]]; then exit 0; fi
+          curl --fail --silent --show-error \
+            --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
+            --data-urlencode "text=⚠️ 曼谷机票监控运行失败：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage"

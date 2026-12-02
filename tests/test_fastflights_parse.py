@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 from fast_flights.exceptions import FlightsNotFound
 
-from monitor.sources.fastflights import parse_html, parse_payload
+from monitor.sources.base import SourceQueryError
+from monitor.sources.fastflights import FastFlightsSource, parse_html, parse_payload
 
 
 def _sf(frm, to, day, dep, arr, minutes):
@@ -55,3 +56,13 @@ def test_parse_html_error_status():
     html = '<script class="ds:1">AF_initDataCallback({data: errorHasStatus: true, x});</script>'
     with pytest.raises(FlightsNotFound):
         parse_html(html)
+
+
+def test_terminal_fetch_error_is_distinct_from_no_flights(monkeypatch):
+    def broken_fetch(_query):
+        raise RuntimeError("blocked")
+
+    monkeypatch.setattr("monitor.sources.fastflights.fetch_flights_html", broken_fetch)
+    monkeypatch.setattr("monitor.sources.fastflights.time.sleep", lambda _seconds: None)
+    with pytest.raises(SourceQueryError, match="blocked"):
+        FastFlightsSource()._fetch(object(), "SIN->BKK")

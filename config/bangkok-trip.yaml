@@ -1,0 +1,20 @@
+timezone: Asia/Singapore
+depart_after: "2026-12-18T18:30:00"
+return_by: "2027-01-04"
+nights: [4, 14]
+origins:
+  SIN: 0
+  JHB: 25
+  KUL: 55
+  PEN: 75
+destinations: [BKK, DMK]
+return_airports:
+  SIN: 0
+  JHB: 20
+currency: SGD
+adults: 1
+max_stops: 1
+batch_size: 12
+cache_hours: 24
+confirm_below: 250
+significant_drop_pct: 10

@@ -13,8 +13,8 @@ from fast_flights.parser import _parse_time
 from selectolax.lexbor import LexborHTMLParser
 
 from ..dates import sample_trips
-from ..models import FlightLeg, Offer, RouteQuery
-from .base import PriceSource
+from ..models import FlightLeg, FlightSegment, Offer, RouteQuery
+from .base import PriceSource, SourceQueryError
 
 
 def _to_datetime(simple_dt) -> datetime:
@@ -38,9 +38,26 @@ def _build_leg(segments) -> FlightLeg | None:
         # Horários do Google são locais de cada aeroporto: chegada − partida erra
         # quando cruza fuso. Conexão é no mesmo aeroporto, então a soma é segura.
         total_minutes = sum(seg_minutes) + sum(layover_minutes)
+        segment_details = [
+            FlightSegment(
+                origin=s.from_airport.code,
+                dest=s.to_airport.code,
+                departure_local=_to_datetime(s.departure),
+                arrival_local=_to_datetime(s.arrival),
+                duration_minutes=int(s.duration),
+                aircraft=getattr(s, "plane_type", None),
+            )
+            for s in segments
+        ]
     except (AttributeError, TypeError, ValueError):
         return None  # dados de horário incompletos — segue sem o detalhe, não é fatal
-    return FlightLeg(airports=airports, seg_minutes=seg_minutes, layover_minutes=layover_minutes, total_minutes=total_minutes)
+    return FlightLeg(
+        airports=airports,
+        seg_minutes=seg_minutes,
+        layover_minutes=layover_minutes,
+        total_minutes=total_minutes,
+        segments=segment_details,
+    )
 
 
 # Blocos de voos no payload do Google: 2 = "Melhores voos", 3 = "Outros voos".
@@ -182,6 +199,5 @@ class FastFlightsSource(PriceSource):
                 return None
             except Exception as exc:  # parser frágil da fast-flights
                 if attempt == 2:
-                    print(f"[aviso] fastflights falhou em {label}: {exc}", file=sys.stderr)
-                    return None
+                    raise SourceQueryError(f"fastflights failed for {label}: {exc}") from exc
                 time.sleep(1.5 * (attempt + 1))

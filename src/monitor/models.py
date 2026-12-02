@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 
 
 @dataclass
@@ -41,6 +41,16 @@ class RouteQuery:
         return f"{self.origin}-{self.dest}-{rt}-{self.adults}p"
 
 
+@dataclass(frozen=True)
+class FlightSegment:
+    origin: str
+    dest: str
+    departure_local: datetime
+    arrival_local: datetime
+    duration_minutes: int
+    aircraft: str | None = None
+
+
 @dataclass
 class FlightLeg:
     """Itinerário detalhado de um trecho (voo + conexões).
@@ -54,6 +64,7 @@ class FlightLeg:
     seg_minutes: list[int]
     layover_minutes: list[int]
     total_minutes: int
+    segments: list[FlightSegment] = field(default_factory=list)
 
     @property
     def stops(self) -> int:

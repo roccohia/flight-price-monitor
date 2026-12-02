@@ -235,6 +235,31 @@ usable for the hub strategy. Without it, hubs are skipped.
   client. Nothing else changes.
 - The webhook depends on `vm-infra-oracle`'s Traefik edge being up; if it's
   down, inbound commands stop but the sweep/backup scheduler keeps running.
+
+## Bangkok trip monitor (Dec 2026–Jan 2027)
+
+The focused monitor in `monitor.trip_monitor` searches one-way Google Flights
+quotes and combines them into mixed-airline/mixed-airport round trips. It ranks
+by airfare plus explicitly labelled access estimates for JHB/KUL/PEN, retains
+the best ten in SQLite, rechecks totals below S$250, and formats Telegram
+messages in Chinese. It never treats the `fake` source as live data.
+
+```bash
+PYTHONPATH=src .venv/bin/python -m monitor.trip_monitor acceptance --dry-run
+PYTHONPATH=src .venv/bin/python -m monitor.trip_monitor scan --dry-run
+PYTHONPATH=src .venv/bin/python -m monitor.trip_monitor summary --dry-run
+```
+
+Production scheduling lives in `.github/workflows/monitor.yml`. Add repository
+Secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, then manually run
+`Bangkok fare monitor` once in `acceptance` mode. The workflow scans hourly,
+sends Top 5 summaries at 08:00 and 20:00 Singapore time, saves its SQLite state
+on the `monitor-state` branch, and stops querying after 2027-01-04.
+
+The current free Google Flights source does not reliably expose flight numbers,
+baggage allowance, or a bookable inventory token. Notifications therefore show
+carrier, local times, stop count, and reproducible Google Flights search links,
+while labelling baggage as requiring verification on the purchase page.
 - `fast-flights`' `primp` (Rust) dependency needs an aarch64 wheel on the VM's
   A1 shape — validated in the cutover runbook, not assumed.
 
