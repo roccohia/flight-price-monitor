@@ -478,6 +478,47 @@ BOT_COMMANDS = {
 }
 
 
+def route_scope(config: TripConfig, argument: str) -> TripConfig:
+    from dataclasses import replace
+
+    fields = argument.upper().split()
+    if not 1 <= len(fields) <= 2:
+        raise ValueError("用法：/top SG BKK 或 /search SG BKK。出发地支持 SG、MY、SIN、JHB、KUL、PEN，可用逗号组合。")
+    codes = set()
+    for code in fields[0].split(","):
+        codes.update({"SG": ("SIN",), "MY": ("JHB", "KUL", "PEN")}.get(code, (code,)))
+    destinations = tuple(fields[1].split(",")) if len(fields) == 2 else config.destinations
+    if not codes <= config.origins.keys() or not set(destinations) <= set(config.destinations):
+        raise ValueError("出发地支持 SG、MY、SIN、JHB、KUL、PEN。目的地支持 BKK、DMK。")
+    return replace(config, origins={k: v for k, v in config.origins.items() if k in codes},
+                   destinations=destinations)
+
+
+def route_results(config, store, source=None):
+    if source is not None:
+        tasks = all_query_tasks(config)
+        key = "route_cursor:" + ",".join(config.origins) + ":" + ",".join(config.destinations)
+        row = store.conn.execute("SELECT v FROM trip_kv WHERE k=?", (key,)).fetchone()
+        cursor = int(row[0]) if row else 0
+        size = min(config.batch_size, len(tasks))
+        for i in range(size):
+            task = tasks[(cursor + i) % len(tasks)]
+            try:
+                quotes = source.quote(task.origin, task.dest, task.depart, adults=config.adults,
+                                      currency=config.currency, route_key=task.key)
+                store.save_quotes(task, quotes)
+            except SourceQueryError:
+                print(f"[trip-monitor] targeted source error: {task.key}", flush=True)
+        if tasks:
+            with store.conn:
+                store.conn.execute("INSERT OR REPLACE INTO trip_kv VALUES (?,?)",
+                                   (key, str((cursor + size) % len(tasks))))
+    quotes = store.cached_quotes(max_age_hours=config.cache_hours)
+    outbound = [o for o in quotes if o.origin in config.origins and o.dest in config.destinations]
+    inbound = [o for o in quotes if o.origin in config.destinations and o.dest in config.return_airports]
+    return combine_quotes(outbound, inbound, config)
+
+
 def poll_commands(config, store, source, client):
     from dataclasses import replace
     from .notifier import esc
@@ -503,6 +544,17 @@ def poll_commands(config, store, source, client):
             reply = None
             if command == "/start":
                 reply = "Flight Hunter\n" + "\n".join(f"/{k} · {v}" for k, v in BOT_COMMANDS.items())
+                reply += "\n\n按路线筛选：/top SG BKK\n刷新指定路线：/search SG BKK\n多个出发地：/top SG,MY BKK"
+            elif command in {"/top", "/search"} and len(parts) == 2:
+                try:
+                    scoped = route_scope(config, parts[1])
+                except ValueError as exc:
+                    reply = esc(exc)
+                else:
+                    if command == "/search":
+                        client.send_message("正在刷新所选出发地和目的地的一批报价。")
+                    combos = route_results(scoped, store, source if command == "/search" else None)
+                    reply = format_summary(combos, limit=3)
             elif command == "/top":
                 reply = format_summary(store.top_ranked(3), limit=3)
             elif command == "/status":
